@@ -224,6 +224,9 @@
             .nav-tabs {
                 display: none;
             }
+            .search-box {
+                display: none;
+            }
             .edit-hint {
                 display: none;
             }
@@ -244,6 +247,108 @@
             font-weight: 400;
             letter-spacing: 0.3px;
         }
+        /* ===== 搜索功能 ===== */
+        .search-box {
+            position: relative;
+            max-width: 560px;
+            margin: 0 auto 26px;
+            text-align: left;
+        }
+        .search-box input {
+            width: 100%;
+            padding: 12px 46px 12px 18px;
+            font-size: 16px;
+            font-family: 'Georgia', 'SimSun', '宋体', serif;
+            color: #2c2c2c;
+            background: #fbfaf7;
+            border: 1px solid #e0d8d0;
+            border-radius: 26px;
+            outline: none;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .search-box input:focus {
+            border-color: #b8a088;
+            box-shadow: 0 0 0 3px rgba(184, 160, 136, 0.16);
+        }
+        .search-box .search-icon {
+            position: absolute;
+            right: 18px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: #b0a090;
+            pointer-events: none;
+            font-size: 16px;
+        }
+        .search-results {
+            position: absolute;
+            top: 100%;
+            left: 0;
+            right: 0;
+            margin-top: 6px;
+            background: #ffffff;
+            border: 1px solid #e8e0d8;
+            border-radius: 10px;
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.12);
+            max-height: 420px;
+            overflow-y: auto;
+            z-index: 50;
+            display: none;
+        }
+        .search-results.show {
+            display: block;
+        }
+        .search-result-item {
+            padding: 11px 16px;
+            cursor: pointer;
+            border-bottom: 1px solid #f2ece5;
+        }
+        .search-result-item:last-child {
+            border-bottom: none;
+        }
+        .search-result-item:hover {
+            background: #f6f2ec;
+        }
+        .search-result-item .sr-title {
+            font-weight: 600;
+            color: #3d3228;
+            font-size: 15px;
+            letter-spacing: 0.5px;
+        }
+        .search-result-item .sr-cat {
+            display: inline-block;
+            font-size: 12px;
+            color: #8a7a6a;
+            background: #f0ece6;
+            border-radius: 10px;
+            padding: 1px 9px;
+            margin-left: 8px;
+        }
+        .search-result-item .sr-snippet {
+            font-size: 13px;
+            color: #7a6b5e;
+            margin-top: 4px;
+            line-height: 1.55;
+        }
+        .search-results mark,
+        mark.search-hl {
+            background: #f5e3c3;
+            color: #7a4a12;
+            padding: 0 1px;
+            border-radius: 2px;
+        }
+        .search-empty {
+            padding: 18px;
+            color: #9a8b7e;
+            text-align: center;
+            font-size: 14px;
+        }
+        .entry.flash {
+            animation: flashEntry 1.1s ease;
+        }
+        @keyframes flashEntry {
+            0% { background: #f7ead8; box-shadow: 0 2px 12px rgba(184, 160, 136, 0.35); }
+            100% { background: #fcfaf8; box-shadow: none; }
+        }
     </style>
 </head>
 <body>
@@ -253,6 +358,13 @@
             <h1>📖 古诗文要籍叙录</h1>
             <div class="sub">金开诚 · 葛兆光 著</div>
             <div class="meta">中华书局 · 大学用书 ｜ 全录一百二十种 ｜ 点击条目可展开编辑</div>
+        </div>
+
+        <!-- 搜索框 -->
+        <div class="search-box" id="searchBox">
+            <input type="text" id="searchInput" placeholder="搜索书名、作者、关键词…（如：朱熹 / 乐府 / 神韵说）" autocomplete="off" spellcheck="false">
+            <span class="search-icon">🔍</span>
+            <div class="search-results" id="searchResults"></div>
         </div>
 
         <!-- 导航标签 -->
@@ -1064,6 +1176,206 @@
                 }
             });
         });
+        // ===== 搜索功能 =====
+        (function () {
+            var input = document.getElementById('searchInput');
+            var resultsEl = document.getElementById('searchResults');
+            if (!input || !resultsEl) return;
+
+            // 收集所有条目：标题、分类、正文、DOM
+            var entries = [];
+            document.querySelectorAll('.category').forEach(function (cat) {
+                var catName = '';
+                var titleEl = cat.querySelector('.category-title');
+                if (titleEl) {
+                    var clone = titleEl.cloneNode(true);
+                    var sm = clone.querySelector('small');
+                    if (sm) clone.removeChild(sm);
+                    catName = clone.textContent.replace(/[📜🎵📄📝]\s*/g, '').trim();
+                }
+                cat.querySelectorAll('.entry').forEach(function (entry) {
+                    var tEl = entry.querySelector('.entry-header .title');
+                    entries.push({
+                        title: tEl ? tEl.textContent.trim() : '',
+                        cat: catName,
+                        entry: entry,
+                        header: entry.querySelector('.entry-header'),
+                        body: entry.querySelector('.entry-body')
+                    });
+                });
+            });
+
+            function normalize(s) {
+                return s.replace(/\s+/g, ' ').trim().toLowerCase();
+            }
+            function escapeHtml(s) {
+                return s.replace(/[&<>"]/g, function (c) {
+                    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+                });
+            }
+            function escapeReg(s) {
+                return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            }
+
+            function clearHighlights() {
+                document.querySelectorAll('mark.search-hl').forEach(function (mark) {
+                    var parent = mark.parentNode;
+                    parent.replaceChild(document.createTextNode(mark.textContent), mark);
+                    parent.normalize();
+                });
+            }
+
+            function highlightEntry(entry, terms) {
+                clearHighlights();
+                if (!entry.body) return;
+                var walker = document.createTreeWalker(entry.body, NodeFilter.SHOW_TEXT, null, false);
+                var textNodes = [];
+                while (walker.nextNode()) textNodes.push(walker.currentNode);
+                textNodes.forEach(function (node) {
+                    var text = node.nodeValue;
+                    var lower = text.toLowerCase();
+                    var ranges = [];
+                    terms.forEach(function (t) {
+                        if (!t) return;
+                        var idx = lower.indexOf(t);
+                        while (idx !== -1) {
+                            ranges.push([idx, idx + t.length]);
+                            idx = lower.indexOf(t, idx + t.length);
+                        }
+                    });
+                    if (!ranges.length) return;
+                    ranges.sort(function (a, b) { return a[0] - b[0]; });
+                    var merged = [];
+                    ranges.forEach(function (r) {
+                        if (merged.length && r[0] <= merged[merged.length - 1][1]) {
+                            merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], r[1]);
+                        } else {
+                            merged.push(r);
+                        }
+                    });
+                    var frag = document.createDocumentFragment();
+                    var last = 0;
+                    merged.forEach(function (r) {
+                        if (r[0] > last) frag.appendChild(document.createTextNode(text.slice(last, r[0])));
+                        var mark = document.createElement('mark');
+                        mark.className = 'search-hl';
+                        mark.textContent = text.slice(r[0], r[1]);
+                        frag.appendChild(mark);
+                        last = r[1];
+                    });
+                    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+                    node.parentNode.replaceChild(frag, node);
+                });
+            }
+
+            function renderResults(matched, terms) {
+                if (!matched.length) {
+                    resultsEl.innerHTML = '<div class="search-empty">未找到匹配的条目</div>';
+                    resultsEl.classList.add('show');
+                    return;
+                }
+                var html = '';
+                matched.slice(0, 60).forEach(function (m) {
+                    var titleHtml = escapeHtml(m.e.title);
+                    var snippetHtml = escapeHtml(m.snippet);
+                    terms.forEach(function (t) {
+                        if (!t) return;
+                        var re = new RegExp('(' + escapeReg(t) + ')', 'gi');
+                        titleHtml = titleHtml.replace(re, '<mark>$1</mark>');
+                        snippetHtml = snippetHtml.replace(re, '<mark>$1</mark>');
+                    });
+                    html += '<div class="search-result-item" data-idx="' + entries.indexOf(m.e) + '">'
+                        + '<div><span class="sr-title">' + titleHtml + '</span>'
+                        + '<span class="sr-cat">' + escapeHtml(m.e.cat) + '</span></div>'
+                        + '<div class="sr-snippet">' + snippetHtml + '</div></div>';
+                });
+                resultsEl.innerHTML = html;
+                resultsEl.classList.add('show');
+                resultsEl.querySelectorAll('.search-result-item').forEach(function (item) {
+                    item.addEventListener('click', function () {
+                        var entry = entries[parseInt(this.getAttribute('data-idx'), 10)];
+                        jumpTo(entry, terms);
+                    });
+                });
+            }
+
+            function showResults(query, terms) {
+                if (!query) {
+                    resultsEl.classList.remove('show');
+                    resultsEl.innerHTML = '';
+                    return;
+                }
+                var matched = [];
+                entries.forEach(function (e) {
+                    var titleText = normalize(e.title);
+                    var bodyText = e.body ? normalize(e.body.textContent) : '';
+                    var ok = terms.every(function (t) {
+                        return !t || titleText.indexOf(t) !== -1 || bodyText.indexOf(t) !== -1;
+                    });
+                    if (!ok) return;
+                    var snippet = '';
+                    if (e.body) {
+                        var raw = e.body.textContent.replace(/\s+/g, ' ');
+                        var pos = -1;
+                        terms.some(function (t) {
+                            var i = t ? raw.toLowerCase().indexOf(t) : -1;
+                            if (i !== -1) { pos = i; return true; }
+                            return false;
+                        });
+                        if (pos === -1) pos = 0;
+                        var start = Math.max(0, pos - 28);
+                        var end = Math.min(raw.length, pos + 52);
+                        snippet = (start > 0 ? '…' : '') + raw.slice(start, end) + (end < raw.length ? '…' : '');
+                    }
+                    matched.push({ e: e, snippet: snippet });
+                });
+                renderResults(matched, terms);
+            }
+
+            function jumpTo(entry, terms) {
+                if (entry.body && !entry.body.classList.contains('open')) {
+                    entry.body.classList.add('open');
+                    var toggle = entry.header.querySelector('.toggle');
+                    if (toggle) toggle.classList.add('open');
+                }
+                highlightEntry(entry, terms);
+                entry.entry.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                entry.entry.classList.remove('flash');
+                void entry.entry.offsetWidth;
+                entry.entry.classList.add('flash');
+                resultsEl.classList.remove('show');
+            }
+
+            var debounceTimer;
+            input.addEventListener('input', function () {
+                var query = this.value;
+                clearTimeout(debounceTimer);
+                debounceTimer = setTimeout(function () {
+                    clearHighlights();
+                    var terms = normalize(query).split(' ').filter(Boolean);
+                    showResults(query.trim(), terms);
+                }, 150);
+            });
+
+            input.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    var first = resultsEl.querySelector('.search-result-item');
+                    if (first) first.click();
+                } else if (e.key === 'Escape') {
+                    this.value = '';
+                    clearHighlights();
+                    resultsEl.classList.remove('show');
+                    resultsEl.innerHTML = '';
+                }
+            });
+
+            document.addEventListener('click', function (e) {
+                if (!document.getElementById('searchBox').contains(e.target)) {
+                    resultsEl.classList.remove('show');
+                }
+            });
+        })();
     </script>
 
 </body>
